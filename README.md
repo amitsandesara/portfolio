@@ -47,7 +47,7 @@ We've included an automated script that installs all dependencies (Python and No
 ```
 
 That's it! 
-- The frontend will be available at **[http://localhost:3000](http://localhost:3000)**
+- The frontend will be available at **[http://localhost:3030](http://localhost:3030)**
 - The backend API will be available at **[http://localhost:8080/docs](http://localhost:8080/docs)**
 
 ---

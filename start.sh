@@ -10,12 +10,8 @@ echo "======================================================="
 cleanup() {
     echo ""
     echo "🛑 Shutting down servers..."
-    if [ ! -z "$BACKEND_PID" ]; then
-        kill $BACKEND_PID 2>/dev/null
-    fi
-    if [ ! -z "$FRONTEND_PID" ]; then
-        kill $FRONTEND_PID 2>/dev/null
-    fi
+    pkill -f "uvicorn main:app" 2>/dev/null
+    pkill -f "next" 2>/dev/null
     exit 0
 }
 
@@ -55,15 +51,15 @@ cd ../frontend
 echo "Installing Node dependencies (this may take a minute on first run)..."
 npm install --silent
 
-echo "Starting Frontend Server on port 3000..."
-npm run dev > /dev/null 2>&1 &
+echo "Starting Frontend Server on port 3030..."
+npm run dev &
 FRONTEND_PID=$!
 
 echo ""
 echo "======================================================="
 echo "✅ Robinhood Command Center is running!"
 echo "======================================================="
-echo "🌐 Frontend: http://localhost:3000"
+echo "🌐 Frontend: http://localhost:3030"
 echo "⚙️  Backend API: http://localhost:8080/docs"
 echo ""
 echo "Press Ctrl+C to gracefully shut down both servers."
