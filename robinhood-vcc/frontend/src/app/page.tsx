@@ -7,6 +7,7 @@ import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 import { RefreshCw, DollarSign, Activity, PieChart as PieIcon, Briefcase, ChevronUp, ChevronDown, Search } from 'lucide-react';
 
 const API_URL = 'http://localhost:8080/api';
+const ALL_ACCOUNTS_ID = '__all__';
 
 function formatOSI(osi: string) {
   if (osi.length < 18) return osi;
@@ -27,6 +28,7 @@ export default function Home() {
   const [isLinked, setIsLinked] = useState<boolean>(false);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [targetAccount, setTargetAccount] = useState<string | null>(null);
+  const [showAccountPicker, setShowAccountPicker] = useState<boolean>(false);
   
   const [portfolioData, setPortfolioData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -35,16 +37,26 @@ export default function Home() {
   const [sortConfig, setSortConfig] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'gain_loss_percent', direction: 'desc' });
   const [searchQuery, setSearchQuery] = useState('');
 
+  const fetchAccounts = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/accounts`);
+      setAccounts(res.data.accounts);
+    } catch (e) {
+      console.error('Error fetching accounts', e);
+    }
+  };
+
   useEffect(() => {
     const init = async () => {
       try {
         const statusRes = await axios.get(`${API_URL}/status`);
         if (statusRes.data.is_linked) {
           setIsLinked(true);
+          fetchAccounts();
           if (statusRes.data.target_account) {
             setTargetAccount(statusRes.data.target_account);
           } else {
-            fetchAccounts();
+            setShowAccountPicker(true);
           }
         } else {
           fetchToken();
@@ -81,19 +93,11 @@ export default function Home() {
     onSuccess,
   });
 
-  const fetchAccounts = async () => {
-    try {
-      const res = await axios.get(`${API_URL}/accounts`);
-      setAccounts(res.data.accounts);
-    } catch (e) {
-      console.error('Error fetching accounts', e);
-    }
-  };
-
   const selectAccount = async (account_id: string) => {
     try {
       await axios.post(`${API_URL}/set_target_account`, { account_id });
       setTargetAccount(account_id);
+      setShowAccountPicker(false);
     } catch (e) {
       console.error('Error setting account', e);
     }
@@ -144,6 +148,25 @@ export default function Home() {
     return sortableItems;
   }, [portfolioData, sortConfig]);
 
+  const selectedAccount = useMemo(
+    () => {
+      if (targetAccount === ALL_ACCOUNTS_ID) {
+        return {
+          account_id: ALL_ACCOUNTS_ID,
+          name: 'All Accounts',
+          subtype: `${accounts.length} linked`,
+          mask: 'ALL',
+          balances: {
+            available: accounts.reduce((sum, acc) => sum + (acc.balances.available || 0), 0),
+          },
+        };
+      }
+
+      return accounts.find((acc) => acc.account_id === targetAccount) ?? null;
+    },
+    [accounts, targetAccount]
+  );
+
   if (!isLinked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-900 text-white">
@@ -161,11 +184,23 @@ export default function Home() {
     );
   }
 
-  if (isLinked && !targetAccount) {
+  if (isLinked && (!targetAccount || showAccountPicker)) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-gray-900 text-white p-6">
         <h2 className="text-3xl font-bold mb-6">Select Margin Account</h2>
         <div className="space-y-4 w-full max-w-md">
+          {accounts.length > 1 && (
+            <div
+              onClick={() => selectAccount(ALL_ACCOUNTS_ID)}
+              className="bg-gray-800 p-4 rounded-lg cursor-pointer hover:bg-gray-700 transition border border-gray-700 hover:border-green-500"
+            >
+              <h3 className="text-xl font-medium">All Accounts</h3>
+              <p className="text-gray-400">Combined Robinhood view</p>
+              <p className="text-green-400 mt-2 text-sm font-semibold">
+                Available: ${accounts.reduce((sum, acc) => sum + (acc.balances.available || 0), 0)}
+              </p>
+            </div>
+          )}
           {accounts.map((acc) => (
             <div 
               key={acc.account_id} 
@@ -296,10 +331,17 @@ export default function Home() {
         {/* Header & Tabs */}
         <div className="bg-gray-900 rounded-xl border border-gray-800 shadow-md overflow-hidden">
           <div className="p-4 flex justify-between items-center">
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Activity className="text-green-500" />
-              Robinhood Command Center
-            </h1>
+            <div>
+              <h1 className="text-2xl font-bold flex items-center gap-2">
+                <Activity className="text-green-500" />
+                Robinhood Command Center
+              </h1>
+              {selectedAccount && (
+                <p className="mt-1 text-sm text-gray-400">
+                  Viewing {selectedAccount.name} ({selectedAccount.subtype} - ****{selectedAccount.mask})
+                </p>
+              )}
+            </div>
             <div className="flex items-center gap-4">
               <div className="flex bg-gray-950 rounded-lg p-1 border border-gray-800">
                 <button 
@@ -321,6 +363,12 @@ export default function Home() {
                   Options ({options.length})
                 </button>
               </div>
+              <button
+                onClick={() => setShowAccountPicker(true)}
+                className="px-3 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg transition shadow-md border border-gray-700 text-sm font-medium"
+              >
+                Switch Account
+              </button>
               <button onClick={() => fetchPortfolio(true)} className="p-2 bg-gray-800 hover:bg-gray-700 rounded-full transition shadow-md border border-gray-700">
                 <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin text-green-500' : ''}`} />
               </button>

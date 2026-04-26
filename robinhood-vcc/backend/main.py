@@ -26,6 +26,8 @@ from public_api_sdk import OrderInstrument, InstrumentType
 import models
 from database import engine, SessionLocal
 
+ALL_ACCOUNTS_ID = "__all__"
+
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
@@ -159,7 +161,7 @@ def get_status(db: Session = Depends(get_db)):
     return {"is_linked": True, "target_account": item.account_id}
 
 # Cache for pricing data
-pricing_cache = {"data": None, "timestamp": 0}
+pricing_cache = {"data": None, "timestamp": 0, "tickers": tuple()}
 
 @app.get("/api/portfolio")
 def get_portfolio(force: bool = False, db: Session = Depends(get_db)):
@@ -173,30 +175,29 @@ def get_portfolio(force: bool = False, db: Session = Depends(get_db)):
         # We need balances for margin/cash info
         acc_req = AccountsGetRequest(access_token=item.access_token)
         acc_res = client.accounts_get(acc_req)
-        account = next((a for a in acc_res['accounts'] if a['account_id'] == item.account_id), None)
-        if not account:
+        all_accounts = acc_res['accounts']
+        if item.account_id == ALL_ACCOUNTS_ID:
+            selected_accounts = all_accounts
+        else:
+            selected_accounts = [a for a in all_accounts if a['account_id'] == item.account_id]
+
+        if not selected_accounts:
             raise HTTPException(status_code=404, detail="Target account not found in Plaid")
-        
-        cash_available = account['balances'].get('available', 0) or 0
-        current_balance = account['balances'].get('current', 0) or 0
-        margin_limit = account['balances'].get('limit', 0) or 0
-        # For Robinhood, Margin Used could be current balance if it's negative, or part of limit?
-        # Typically Plaid investments balances: available is buying power, current is cash balance (can be negative if margin used)
-        margin_used = abs(min(0, current_balance))
-        cash_invested = max(0, current_balance) # Simplification for now
+
+        selected_account_ids = {a['account_id'] for a in selected_accounts}
+        cash_available = sum((a['balances'].get('available', 0) or 0) for a in selected_accounts)
 
         # Fetch Holdings
         holdings_req = InvestmentsHoldingsGetRequest(access_token=item.access_token)
         holdings_res = client.investments_holdings_get(holdings_req)
         
-        # Filter holdings to only the target account
-        holdings = [h for h in holdings_res['holdings'] if h['account_id'] == item.account_id]
+        # Filter holdings to the selected account(s)
+        holdings = [h for h in holdings_res['holdings'] if h['account_id'] in selected_account_ids]
         securities = {s['security_id']: s for s in holdings_res['securities']}
         
         tickers = []
-        portfolio_positions = []
+        portfolio_positions_by_ticker = {}
         margin_used = 0
-        cash_available = account['balances'].get('available', 0) or 0
         
         for h in holdings:
             sec = securities.get(h['security_id'])
@@ -219,16 +220,23 @@ def get_portfolio(force: bool = False, db: Session = Depends(get_db)):
             tickers.append(ticker)
             qty = h['quantity']
             total_amount_paid = h.get('cost_basis', 0) or 0
-            
+            position_key = f"{sec_type}:{ticker}"
+
             # Plaid's cost_basis for Robinhood is Total Cost Paid.
-            portfolio_positions.append({
-                "ticker": ticker,
-                "type": sec_type,
-                "quantity": qty,
-                "total_amount_paid": total_amount_paid,
-                "institution_price": h.get('institution_price'),
-                "close_price": sec.get('close_price')
-            })
+            if position_key not in portfolio_positions_by_ticker:
+                portfolio_positions_by_ticker[position_key] = {
+                    "ticker": ticker,
+                    "type": sec_type,
+                    "quantity": qty,
+                    "total_amount_paid": total_amount_paid,
+                    "institution_price": h.get('institution_price'),
+                    "close_price": sec.get('close_price')
+                }
+            else:
+                portfolio_positions_by_ticker[position_key]["quantity"] += qty
+                portfolio_positions_by_ticker[position_key]["total_amount_paid"] += total_amount_paid
+
+        portfolio_positions = list(portfolio_positions_by_ticker.values())
             
     except plaid.ApiException as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -236,7 +244,13 @@ def get_portfolio(force: bool = False, db: Session = Depends(get_db)):
     # 2. Polling Engine - Live Pricing
     current_time = time.time()
     live_prices = {}
-    if not force and current_time - pricing_cache["timestamp"] < 60 and pricing_cache["data"]:
+    cache_key = tuple(sorted(set(tickers)))
+    if (
+        not force
+        and current_time - pricing_cache["timestamp"] < 60
+        and pricing_cache["data"]
+        and pricing_cache["tickers"] == cache_key
+    ):
         live_prices = pricing_cache["data"]
     else:
         # Fetch live prices from Public.com API for equities and options
@@ -269,6 +283,7 @@ def get_portfolio(force: bool = False, db: Session = Depends(get_db)):
             
         pricing_cache["data"] = live_prices
         pricing_cache["timestamp"] = current_time
+        pricing_cache["tickers"] = cache_key
 
     # 3. Math Engine & Enrichment
     enriched_positions = []
