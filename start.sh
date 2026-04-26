@@ -2,6 +2,11 @@
 
 # Robinhood Command Center - 1-Click Startup Script
 
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+APP_DIR="$ROOT_DIR/robinhood-vcc"
+BACKEND_DIR="$APP_DIR/backend"
+FRONTEND_DIR="$APP_DIR/frontend"
+
 echo "======================================================="
 echo "🚀 Starting Robinhood Command Center Setup..."
 echo "======================================================="
@@ -28,7 +33,7 @@ fi
 # Step 1: Backend Setup
 echo ""
 echo "🐍 Setting up Python Backend..."
-cd robinhood-vcc/backend
+cd "$BACKEND_DIR"
 
 if [ ! -d "venv" ]; then
     echo "Creating virtual environment..."
@@ -46,13 +51,17 @@ BACKEND_PID=$!
 # Step 2: Frontend Setup
 echo ""
 echo "⚛️  Setting up Next.js Frontend..."
-cd ../frontend
+cd "$FRONTEND_DIR"
 
 echo "Installing Node dependencies (this may take a minute on first run)..."
 npm install --silent
 
+if [ ! -e "$APP_DIR/node_modules" ]; then
+    ln -s "$FRONTEND_DIR/node_modules" "$APP_DIR/node_modules"
+fi
+
 echo "Starting Frontend Server on port 3030..."
-npm run dev &
+"$FRONTEND_DIR/node_modules/.bin/next" dev "$FRONTEND_DIR" -p 3030 &
 FRONTEND_PID=$!
 
 echo ""
